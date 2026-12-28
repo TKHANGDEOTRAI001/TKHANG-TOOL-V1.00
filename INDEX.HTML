@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TKHANG CHORD TO NOTES — Mobile</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #171a21;
+      --card-2: #1f2430;
+      --gold: #f5b942;
+      --text: #f3f5f8;
+      --muted: #9aa3b2;
+      --border: #2b3140;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; display: grid; gap: 12px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    h1 { margin: 0 0 4px; font-size: 18px; color: var(--gold); }
+    .sub { margin: 0; font-size: 13px; color: var(--muted); }
+    textarea, select, input {
+      width: 100%;
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 15px;
+    }
+    textarea { min-height: 76px; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .btns { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 8px; margin-top: 10px; }
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 11px 10px;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .primary { background: var(--gold); color: #111; border: none; }
+    .out-list { display: grid; gap: 8px; margin-top: 10px; }
+    .bar-item {
+      background: var(--card-2);
+      border-left: 4px solid var(--gold);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+    }
+    .bar-top { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: 4px; }
+    .notes-txt { color: var(--accent); font-family: ui-monospace, monospace; word-break: break-word; }
+    canvas {
+      width: 100%;
+      height: 220px;
+      background: #0b0d11;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      display: block;
+    }
+    .toast { font-size: 12px; color: var(--gold); min-height: 18px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>TKHANG CHORD → NOTES</h1>
+      <p class="sub">Nhập vòng hợp âm, ra thẳng dải nốt từ đầu tới cuối cho FL Mobile.</p>
+    </div>
+
+    <div class="card">
+      <textarea id="chordsInput" placeholder="Ví dụ: Am - F - C - G hoặc Dm7 G7 Cmaj7">Am - F - C - G</textarea>
+      <div class="row">
+        <div>
+          <label class="sub">Kiểu xuất nốt</label>
+          <select id="mode">
+            <option value="chord">Hợp âm (khối)</option>
+            <option value="arp">Rải nốt (arp)</option>
+            <option value="bass_chord">Bass + Hợp âm</option>
+          </select>
+        </div>
+        <div>
+          <label class="sub">Quãng gốc</label>
+          <select id="octave">
+            <option value="3">Octave 3</option>
+            <option value="4" selected>Octave 4</option>
+            <option value="5">Octave 5</option>
+          </select>
+        </div>
+        <div>
+          <label class="sub">BPM</label>
+          <input id="bpm" type="number" value="90" min="40" max="220" />
+        </div>
+      </div>
+
+      <div class="btns">
+        <button class="primary" id="btnGen">Tạo dải nốt</button>
+        <button id="btnPlay">Nghe hết</button>
+        <button id="btnCopy">Copy nốt</button>
+        <button id="btnMidi">Tải .MID</button>
+      </div>
+      <div class="toast" id="toast"></div>
+    </div>
+
+    <div class="card">
+      <div class="bar-top"><span>Piano Roll liền mạch</span><span id="summary">0 ô nhịp</span></div>
+      <canvas id="roll" width="900" height="300"></canvas>
+      <div class="out-list" id="output"></div>
+    </div>
+  </div>
+
+  <script>
+    const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+    const FLAT_MAP = { "Db":"C#", "Eb":"D#", "Gb":"F#", "Ab":"G#", "Bb":"A#" };
+    const FORMULAS = {
+      "": [0,4,7], "maj": [0,4,7], "m": [0,3,7], "min": [0,3,7],
+      "7": [0,4,7,10], "maj7": [0,4,7,11], "m7": [0,3,7,10], "min7": [0,3,7,10],
+      "sus2": [0,2,7], "sus4": [0,5,7], "dim": [0,3,6], "aug": [0,4,8]
+    };
+
+    let currentBars = [];
+    let audioCtx = null;
+
+    function parseChord(token, baseOct) {
+      let s = token.trim();
+      if (!s) return null;
+      let m = s.match(/^([A-Ga-g])([#b]?)(.*)$/);
+      if (!m) return null;
+      let root = m[1].toUpperCase() + (m[2] === "b" ? FLAT_MAP[m[1].toUpperCase() + "b"] || "" : m[2]);
+      let rootIdx = NOTE_NAMES.indexOf(root);
+      if (rootIdx === -1) return null;
+      let qual = (m[3] || "").toLowerCase().replace(/\s+/g, "");
+      let formula = FORMULAS[qual] || FORMULAS[qual.replace(/[0-9]/g, "")] || FORMULAS[""];
+      let baseMidi = (baseOct + 1) * 12 + rootIdx;
+      return {
+        label: s,
+        rootMidi: baseMidi - 12,
+        midis: formula.map(semi => baseMidi + semi)
+      };
+    }
+
+    function midiToName(m) {
+      return NOTE_NAMES[m % 12] + (Math.floor(m / 12) - 1);
+    }
+
+    function buildSequence() {
+      const raw = document.getElementById("chordsInput").value;
+      const mode = document.getElementById("mode").value;
+      const oct = parseInt(document.getElementById("octave").value, 10);
+      const tokens = raw.split(/[\n,|/-]+/).map(t => t.trim()).filter(Boolean);
+
+      currentBars = tokens.map((tok, i) => {
+        const parsed = parseChord(tok, oct);
+        if (!parsed) return null;
+        let events = [];
+        if (mode === "chord") {
+          events = parsed.midis.map(m => ({ midi: m, start: 0, dur: 4 }));
+        } else if (mode === "arp") {
+          const seq = [...parsed.midis, parsed.midis[0] + 12];
+          events = seq.map((m, idx) => ({ midi: m, start: idx * (4 / seq.length), dur: 4 / seq.length }));
+        } else {
+          events = [
+            { midi: parsed.rootMidi, start: 0, dur: 2 },
+            ...parsed.midis.map(m => ({ midi: m, start: 2, dur: 2 }))
+          ];
+        }
+        return { index: i + 1, label: parsed.label, events };
+      }).filter(Boolean);
+
+      renderOutput();
+      drawRoll();
+    }
+
+    function renderOutput() {
+      const el = document.getElementById("output");
+      document.getElementById("summary").textContent = `${currentBars.length} ô nhịp`;
+      if (!currentBars.length) {
+        el.innerHTML = `<div class="bar-item">Không nhận diện được hợp âm nào.</div>`;
+        return;
+      }
+      el.innerHTML = currentBars.map(b => {
+        const names = b.events.map(e => midiToName(e.midi)).join(" - ");
+        return `<div class="bar-item">
+          <div class="bar-top"><span>Ô ${b.index}: ${b.label}</span><span>${b.events.length} nốt</span></div>
+          <div class="notes-txt">${names}</div>
+        </div>`;
+      }).join("");
+    }
+
+    function drawRoll() {
+      const canvas = document.getElementById("roll");
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!currentBars.length) return;
+
+      const allMidis = currentBars.flatMap(b => b.events.map(e => e.midi));
+      const minM = Math.min(...allMidis) - 2;
+      const maxM = Math.max(...allMidis) + 2;
+      const span = Math.max(12, maxM - minM);
+      const totalBeats = currentBars.length * 4;
+      const pxPerBeat = canvas.width / totalBeats;
+
+      // Grid ô nhịp
+      currentBars.forEach((b, i) => {
+        const x = i * 4 * pxPerBeat;
+        ctx.strokeStyle = "#262c3a";
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+
+        ctx.fillStyle = "#9aa3b2";
+        ctx.font = "13px sans-serif";
+        ctx.fillText(`${i + 1}. ${b.label}`, x + 6, 18);
+
+        b.events.forEach(ev => {
+          const nx = (i * 4 + ev.start) * pxPerBeat + 2;
+          const nw = Math.max(8, ev.dur * pxPerBeat - 4);
+          const ny = canvas.height - ((ev.midi - minM) / span) * (canvas.height - 28) - 18;
+          ctx.fillStyle = "#f5b942";
+          ctx.fillRect(nx, ny, nw, 12);
+          ctx.fillStyle = "#0f1115";
+          ctx.font = "bold 10px sans-serif";
+          ctx.fillText(midiToName(ev.midi), nx + 3, ny + 9);
+        });
+      });
+    }
+
+    function playAll() {
+      if (!currentBars.length) return;
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const bpm = Math.max(40, parseInt(document.getElementById("bpm").value, 10) || 90);
+      const secPerBeat = 60 / bpm;
+      const now = audioCtx.currentTime + 0.05;
+
+      currentBars.forEach((b, i) => {
+        b.events.forEach(ev => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "triangle";
+          osc.frequency.value = 440 * Math.pow(2, (ev.midi - 69) / 12);
+          const t0 = now + (i * 4 + ev.start) * secPerBeat;
+          const dur = ev.dur * secPerBeat * 0.92;
+          gain.gain.setValueAtTime(0.001, t0);
+          gain.gain.exponentialRampToValueAtTime(0.12, t0 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+          osc.connect(gain).connect(audioCtx.destination);
+          osc.start(t0);
+          osc.stop(t0 + dur + 0.02);
+        });
+      });
+      document.getElementById("toast").textContent = "Đang phát toàn bộ vòng...";
+    }
+
+    function copyNotes() {
+      const text = currentBars.map(b => `Ô ${b.index} (${b.label}): ${b.events.map(e => midiToName(e.midi)).join(" ")}`).join("\n");
+      navigator.clipboard?.writeText(text);
+      document.getElementById("toast").textContent = "Đã copy toàn bộ dải nốt!";
+    }
+
+    function exportMidi() {
+      if (!currentBars.length) return;
+      const tpq = 480;
+      const events = [];
+      currentBars.forEach((b, i) => {
+        b.events.forEach(ev => {
+          const start = Math.round((i * 4 + ev.start) * tpq);
+          const end = Math.round((i * 4 + ev.start + ev.dur) * tpq);
+          events.push({ tick: start, type: 0x90, note: ev.midi, vel: 90 });
+          events.push({ tick: end, type: 0x80, note: ev.midi, vel: 0 });
+        });
+      });
+      events.sort((a, b) => a.tick - b.tick);
+
+      const varLen = n => {
+        const out = [n & 0x7f];
+        while ((n >>= 7)) out.unshift((n & 0x7f) | 0x80);
+        return out;
+      };
+      const track = [];
+      let last = 0;
+      events.forEach(e => {
+        track.push(...varLen(Math.max(0, e.tick - last)), e.type, e.note, e.vel);
+        last = e.tick;
+      });
+      track.push(0x00, 0xff, 0x2f, 0x00);
+
+      const u32 = n => [(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255];
+      const header = [0x4d,0x54,0x68,0x64,0,0,0,6,0,0,0,1,(tpq>>8)&255,tpq&255];
+      const trkHdr = [0x4d,0x54,0x72,0x6b, ...u32(track.length)];
+      const blob = new Blob([new Uint8Array([...header, ...trkHdr, ...track])], { type: "audio/midi" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "tkhang_chords.mid";
+      a.click();
+      document.getElementById("toast").textContent = "Đã tải tkhang_chords.mid";
+    }
+
+    document.getElementById("btnGen").onclick = buildSequence;
+    document.getElementById("btnPlay").onclick = playAll;
+    document.getElementById("btnCopy").onclick = copyNotes;
+    document.getElementById("btnMidi").onclick = exportMidi;
+    buildSequence();
+  </script>
+</body>
+</html>
